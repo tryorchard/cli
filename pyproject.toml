@@ -1,0 +1,29 @@
+[project]
+name = "tryorchard-cli"
+version = "0.0.1"
+description = "Orchard CLI — drive sandboxes (sandbox/snapshot/template/team/key management and live adb/scrcpy/vnc/shell/logs/files) from the terminal."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "typer>=0.12",
+    "rich>=13",
+    "httpx>=0.28,<0.29",
+    "websockets>=14,<15",
+]
+
+[project.scripts]
+orchard = "orchard.cli:_run"
+# Back-compat for the two original standalone scripts.
+orchard-adb = "orchard.cmd_net:adb_entry"
+orchard-tunnel = "orchard.cmd_net:tunnel_entry"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["orchard*"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
