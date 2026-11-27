@@ -195,7 +195,9 @@ def gdb(ctx: typer.Context, selector: str,
 
     def on_ready(bound):
         ok(f"kernel gdb bridge up on {host}:{bound} → {inst.get('name')}")
-        console.print(f"  gdb vmlinux -ex 'target remote {host}:{bound}'   (Ctrl-C to stop)")
+        console.print(f"  gdb <vmlinux> -ex 'target remote {host}:{bound}'   (Ctrl-C to stop)")
+        console.print("  no vmlinux locally? fetch the matching one: `orchard kernel download` "
+                      "(`orchard kernel list <node>` shows it) — or omit it to debug without symbols")
 
     async def go():
         loop = asyncio.get_running_loop()
