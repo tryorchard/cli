@@ -29,6 +29,7 @@ def register(app: typer.Typer) -> None:
     app.command("tunnel", help="Reverse-tunnel a local proxy into the guest.")(tunnel)
     app.command("proxy", help="Show, set, or clear the device's HTTP(S) proxy.")(proxy)
     app.command("cert", help="Install/list/remove a custom CA in the device's system trust store.")(cert)
+    app.command("mitm", help="One-shot HTTPS interception: install a CA + reverse-tunnel to your local proxy + point the device proxy at it.")(mitm)
     # One generic live-view command: it picks the right viewer for the device itself
     # (scrcpy for Android, VNC for an iOS VM, a browser/WebRTC player otherwise).
     app.command("ui", help="Open the device's live screen (auto-picked for the platform).")(ui)
@@ -291,6 +292,37 @@ def cert(ctx: typer.Context, selector: str,
             return
         r = sb.list_certs()
         console.print(f"trusted CAs: {r.get('count')}")
+
+
+# -- mitm (one-shot: cert + reverse tunnel + proxy) -----------------------
+def mitm(ctx: typer.Context, selector: str,
+         to: str = typer.Option(..., "--to", help="your local proxy as host:port (e.g. 127.0.0.1:8080, a Burp/mitmproxy)"),
+         cert_file: str = typer.Option(None, "--cert", help="install this PEM CA file into the device trust store first (your proxy's root CA)")):
+    """One-shot HTTPS interception against a proxy on YOUR machine.
+
+    Installs your proxy's CA (with --cert; needs a rooted device), opens a reverse
+    tunnel to --to, and points the device proxy at it automatically. Holds the tunnel
+    open until Ctrl-C. Equivalent to `orchard cert --add` then `orchard tunnel --to`.
+    """
+    inst = _resolve(ctx, selector)
+    to_host, _, to_port_s = to.rpartition(":")
+    if not to_host or not to_port_s.isdigit():
+        raise fail("--to must be host:port")
+    to_port = int(to_port_s)
+    if cert_file:
+        with client(ctx) as c:
+            r = c.sandbox(inst["uuid"]).install_cert_file(cert_file)
+        ok(f"CA {r.get('hash')} installed — {r.get('detail', '')}")
+    c = cfg(ctx)
+
+    def log(level, text):
+        {"ok": ok, "warn": lambda m: console.print(f"[yellow]{m}[/yellow]"),
+         "error": lambda m: console.print(f"[red]{m}[/red]")}.get(level, console.print)(text)
+
+    ok(f"interception up — guest proxy -> {to_host}:{to_port} ({inst.get('name')}); Ctrl-C to stop")
+    rc = _amain(wsbridge.run_tunnel(c, inst["uuid"], to_host, to_port, log))
+    if rc:
+        raise typer.Exit(rc)
 
 
 def _is_android(inst: dict) -> bool:
