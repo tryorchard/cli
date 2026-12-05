@@ -4,16 +4,16 @@ from __future__ import annotations
 import typer
 
 from .context import cfg, client
-from .output import console_status, emit, fail, ok, table
+from .output import console_status, emit, fail, ok, table, transfer_progress
 from .selector import SelectorError, resolve
 
 snapshot_app = typer.Typer(no_args_is_help=True, help="Point-in-time sandbox snapshots.")
 template_app = typer.Typer(no_args_is_help=True, help="Reusable sandbox templates.")
 
 
-def _resolve(c, selector: str) -> dict:
+def _resolve(c, device: str) -> dict:
     try:
-        return resolve(c, selector)
+        return resolve(c, device)
     except SelectorError as e:
         raise fail(str(e))
 
@@ -21,10 +21,10 @@ def _resolve(c, selector: str) -> dict:
 # -- snapshots ------------------------------------------------------------
 @snapshot_app.command("list")
 def snap_list(ctx: typer.Context,
-              selector: str = typer.Argument(None, help="Limit to one sandbox (else whole org).")):
+              device: str = typer.Argument(None, help="Limit to one sandbox (else whole org).")):
     with client(ctx) as c:
-        if selector:
-            inst = _resolve(c, selector)
+        if device:
+            inst = _resolve(c, device)
             rows = c.get(f"/sandboxes/{inst['uuid']}/snapshots") or []
         else:
             rows = c.get("/snapshots") or []
@@ -36,25 +36,25 @@ def snap_list(ctx: typer.Context,
 
 
 @snapshot_app.command("create")
-def snap_create(ctx: typer.Context, selector: str, name: str):
+def snap_create(ctx: typer.Context, device: str, name: str):
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         c.post(f"/sandboxes/{inst['uuid']}/snapshots", json={"name": name})
     ok(f"snapshot {name} of {inst.get('name')}")
 
 
 @snapshot_app.command("restore")
-def snap_restore(ctx: typer.Context, selector: str, name: str):
+def snap_restore(ctx: typer.Context, device: str, name: str):
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         c.post(f"/sandboxes/{inst['uuid']}/snapshots/{name}")
     ok(f"restored {inst.get('name')} to {name}")
 
 
 @snapshot_app.command("rm")
-def snap_rm(ctx: typer.Context, selector: str, name: str):
+def snap_rm(ctx: typer.Context, device: str, name: str):
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         c.delete(f"/sandboxes/{inst['uuid']}/snapshots/{name}")
     ok(f"removed snapshot {name}")
 
@@ -71,7 +71,7 @@ def tmpl_list(ctx: typer.Context):
 
 
 @template_app.command("save")
-def tmpl_save(ctx: typer.Context, selector: str, name: str,
+def tmpl_save(ctx: typer.Context, device: str, name: str,
               visibility: str = typer.Option("private", "--visibility", help="private | org"),
               description: str = typer.Option("", "--description"),
               snapshot: str = typer.Option(None, "--snapshot",
@@ -84,7 +84,7 @@ def tmpl_save(ctx: typer.Context, selector: str, name: str,
     ``template launch <id> <new-name>``.
     """
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         body = {"name": name, "visibility": visibility, "description": description}
         if snapshot:
             body["snapshot"] = snapshot
@@ -111,20 +111,20 @@ def tmpl_rm(ctx: typer.Context, template_id: str):
 
 
 @template_app.command("export")
-def tmpl_export(ctx: typer.Context, selector: str,
+def tmpl_export(ctx: typer.Context, device: str,
                 output: str = typer.Option(None, "--output", "-o",
                                            help="Where to write the .tar (default: ./<name>.tar).")):
     """Export a stopped sandbox's AVD as a portable profile (.tar) others can import."""
     from pathlib import Path
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         with console_status(f"Building the profile on the node (this copies the disk, ~GB)…"):
             meta = c.post(f"/sandboxes/{inst['uuid']}/avd/export")
         filename = meta["filename"]
         dest = Path(output) if output else Path(filename)
-        size_mb = (meta.get("size_bytes") or 0) / 1e6
-        with console_status(f"Downloading {filename} ({size_mb:.0f} MB)…"):
-            got = c.stream_to_file(f"/sandboxes/{inst['uuid']}/avd/export/{filename}", dest)
+        with transfer_progress(f"downloading {filename}", meta.get("size_bytes")) as adv:
+            got = c.stream_to_file(f"/sandboxes/{inst['uuid']}/avd/export/{filename}", dest,
+                                   progress=adv)
     if cfg(ctx).json:
         return emit(cfg(ctx), {**meta, "saved_to": str(dest), "bytes": got})
     ok(f"exported {inst.get('name')} → {dest} ({got / 1e6:.0f} MB, image {meta.get('system_image')})")
@@ -147,15 +147,14 @@ def tmpl_import(ctx: typer.Context,
     p = Path(file)
     if not p.is_file():
         raise fail(f"no such file: {file}")
-    mb = p.stat().st_size / 1e6
     with client(ctx) as c:
         with console_status(f"Preparing the import on {node}…"):
             grant = c.post(f"/nodes/{node}/templates/import/begin",
                            json={"name": name, "provider": provider,
                                  "install_image": install_image})
-        with console_status(f"Uploading {p.name} ({mb:.0f} MB) straight to {node} and installing…"):
+        with transfer_progress(f"uploading {p.name} → {node}", p.stat().st_size) as adv:
             agent_res = c.stream_file_to(grant["agent_url"], grant["upload_path"],
-                                         grant["agent_token"], p)
+                                         grant["agent_token"], p, progress=adv)
         with console_status("Recording the template…"):
             res = c.post(f"/nodes/{node}/templates/import/commit",
                          json={"template_id": grant["template_id"], "provider": provider, "name": name})

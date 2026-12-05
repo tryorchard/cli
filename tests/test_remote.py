@@ -38,8 +38,10 @@ class FakeClient:
         self.calls.append(("DELETE", path, None))
         return None
 
-    def post_files(self, path, files, data=None):
+    def post_files(self, path, files, data=None, timeout=None, progress=None):
         self.calls.append(("POSTF", path, data))
+        if progress:
+            progress(4)
         return {"path": "/root/x", "size": 4}
 
 

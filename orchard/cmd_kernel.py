@@ -8,7 +8,7 @@ from pathlib import Path
 import typer
 
 from .context import cfg, client
-from .output import emit, fail, ok, table
+from .output import emit, fail, ok, table, transfer_progress
 from .selector import SelectorError, resolve
 
 app = typer.Typer(no_args_is_help=True,
@@ -17,12 +17,12 @@ app = typer.Typer(no_args_is_help=True,
 
 @app.command("set-params")
 def set_params(ctx: typer.Context,
-               selector: str = typer.Argument(..., help="sandbox uuid / name / tag"),
+               device: str = typer.Argument(..., help="sandbox uuid / name / tag"),
                params: str = typer.Argument(..., help="extra guest-kernel command line (applied on next boot)")):
     """Set a sandbox's extra guest-kernel command-line params. Reboot to apply."""
     with client(ctx) as c:
         try:
-            inst = resolve(c, selector)
+            inst = resolve(c, device)
         except SelectorError as e:
             raise fail(str(e))
         res = c.post(f"/sandboxes/{inst['uuid']}/kernel", json={"params": params})
@@ -52,7 +52,9 @@ def upload(ctx: typer.Context, node: str = typer.Argument(..., help="node name")
     if not path.exists():
         raise fail(f"no such file: {path}")
     with client(ctx) as c:
-        res = c.post_files(f"/kernels/{node}", files=[("file", path)], timeout=1800.0)
+        with transfer_progress(f"uploading {path.name} → {node}", path.stat().st_size) as adv:
+            res = c.post_files(f"/kernels/{node}", files=[("file", path)],
+                               timeout=1800.0, progress=adv)
     if cfg(ctx).json:
         return emit(cfg(ctx), res)
     ok(f"uploaded {res.get('name', path.name)} → {node} ({res.get('size', '?')} bytes)")
@@ -65,7 +67,8 @@ def download(ctx: typer.Context, node: str = typer.Argument(..., help="node name
     """Download a node kernel / vmlinux file (e.g. for local gdb symbols)."""
     dest = out or Path(name)
     with client(ctx) as c:
-        n = c.stream_to_file(f"/kernels/{node}/{name}", dest)
+        with transfer_progress(f"downloading {name}", None) as adv:
+            n = c.stream_to_file(f"/kernels/{node}/{name}", dest, progress=adv)
     ok(f"downloaded {name} → {dest} ({n} bytes)")
 
 
