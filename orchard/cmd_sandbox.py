@@ -13,9 +13,9 @@ app = typer.Typer(no_args_is_help=True, help="List, create, edit and control san
 tag_app = typer.Typer(no_args_is_help=True, help="Set a sandbox's tag and color.")
 
 
-def _resolve(ctx: typer.Context, c, selector: str) -> dict:
+def _resolve(ctx: typer.Context, c, device: str) -> dict:
     try:
-        return resolve(c, selector)
+        return resolve(c, device)
     except SelectorError as e:
         raise fail(str(e))
 
@@ -39,10 +39,10 @@ def list_(ctx: typer.Context,
 
 
 @app.command("get")
-def get(ctx: typer.Context, selector: str = typer.Argument(..., help="uuid / name / tag")):
+def get(ctx: typer.Context, device: str = typer.Argument(..., help="uuid / name / tag")):
     """Show one sandbox."""
     with client(ctx) as c:
-        inst = _resolve(ctx, c, selector)
+        inst = _resolve(ctx, c, device)
         full = c.get(f"/sandboxes/{inst['uuid']}")
     if cfg(ctx).json:
         return emit(cfg(ctx), full)
@@ -104,25 +104,25 @@ def create(ctx: typer.Context,
 
 
 @app.command("start")
-def start(ctx: typer.Context, selector: str):
+def start(ctx: typer.Context, device: str):
     """Start a sandbox."""
     with client(ctx) as c:
-        inst = _resolve(ctx, c, selector)
+        inst = _resolve(ctx, c, device)
         c.post(f"/sandboxes/{inst['uuid']}/start")
     ok(f"starting {inst.get('name')}")
 
 
 @app.command("stop")
-def stop(ctx: typer.Context, selector: str):
+def stop(ctx: typer.Context, device: str):
     """Stop a sandbox."""
     with client(ctx) as c:
-        inst = _resolve(ctx, c, selector)
+        inst = _resolve(ctx, c, device)
         c.post(f"/sandboxes/{inst['uuid']}/stop")
     ok(f"stopping {inst.get('name')}")
 
 
 @app.command("edit")
-def edit(ctx: typer.Context, selector: str,
+def edit(ctx: typer.Context, device: str,
          notes: str = typer.Option(None, "--notes"),
          cpu: int = typer.Option(None, "--cpu"),
          memory: int = typer.Option(None, "--memory", help="MiB (sandbox must be stopped)"),
@@ -137,7 +137,7 @@ def edit(ctx: typer.Context, selector: str,
     if not body:
         raise fail("nothing to change — pass --notes/--cpu/--memory/--tag/--tag-color")
     with client(ctx) as c:
-        inst = _resolve(ctx, c, selector)
+        inst = _resolve(ctx, c, device)
         res = c.patch(f"/sandboxes/{inst['uuid']}", json=body)
     if cfg(ctx).json:
         return emit(cfg(ctx), res)
@@ -145,11 +145,11 @@ def edit(ctx: typer.Context, selector: str,
 
 
 @app.command("rm")
-def rm(ctx: typer.Context, selector: str,
+def rm(ctx: typer.Context, device: str,
        yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation.")):
     """Terminate a sandbox (deletes its disk)."""
     with client(ctx) as c:
-        inst = _resolve(ctx, c, selector)
+        inst = _resolve(ctx, c, device)
         if not yes:
             typer.confirm(f"Terminate {inst.get('name')} ({inst['uuid'][:8]})? "
                           "This deletes it from its node.", abort=True)
@@ -158,13 +158,13 @@ def rm(ctx: typer.Context, selector: str,
 
 
 @tag_app.command("set")
-def tag_set(ctx: typer.Context, selector: str, tag: str,
+def tag_set(ctx: typer.Context, device: str, tag: str,
             color: str = typer.Option(None, "--color", help="#rrggbb")):
     """Set a sandbox's tag (and optionally its chip color)."""
     body = {"tag": tag}
     if color is not None:
         body["tag_color"] = color
     with client(ctx) as c:
-        inst = _resolve(ctx, c, selector)
+        inst = _resolve(ctx, c, device)
         c.patch(f"/sandboxes/{inst['uuid']}", json=body)
     ok(f"tagged {inst.get('name')} = {tag}")

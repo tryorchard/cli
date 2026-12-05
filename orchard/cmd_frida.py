@@ -1,6 +1,6 @@
 """`orchard frida …` — manage frida-server and run frida scripts on a device.
 
-Every verb takes a sandbox selector (uuid / prefix / name / tag). `status` is a
+Every verb takes a sandbox device (uuid / prefix / name / tag). `status` is a
 GET; the rest POST the unified `/sandboxes/<uuid>/frida` endpoint with an
 `action`. `inject` runs a script and prints the `send()`/`console` output it
 collected.
@@ -25,12 +25,12 @@ app = typer.Typer(no_args_is_help=True,
                   help="Manage frida-server and run frida scripts on a device.")
 
 
-def _frida(ctx: typer.Context, selector: str, *, get: bool = False, **body: object):
-    """Resolve the selector, then GET or POST the /frida endpoint. Returns
+def _frida(ctx: typer.Context, device: str, *, get: bool = False, **body: object):
+    """Resolve the device, then GET or POST the /frida endpoint. Returns
     (instance, result)."""
     with client(ctx) as c:
         try:
-            inst = resolve(c, selector)
+            inst = resolve(c, device)
         except SelectorError as e:
             raise fail(str(e))
         path = f"/sandboxes/{inst['uuid']}/frida"
@@ -54,44 +54,44 @@ def _print_messages(res: dict) -> None:
 
 
 @app.command()
-def status(ctx: typer.Context, selector: str) -> None:
+def status(ctx: typer.Context, device: str) -> None:
     """Report frida-server state on the device."""
-    _, res = _frida(ctx, selector, get=True)
+    _, res = _frida(ctx, device, get=True)
     emit(cfg(ctx), res) if cfg(ctx).json else _status_lines(res)
 
 
 @app.command()
-def install(ctx: typer.Context, selector: str) -> None:
+def install(ctx: typer.Context, device: str) -> None:
     """Install frida-server and start it (slow: it pulls packages)."""
-    inst, res = _frida(ctx, selector, action="install")
+    inst, res = _frida(ctx, device, action="install")
     emit(cfg(ctx), res) if cfg(ctx).json else ok(f"frida install → {inst.get('name')}")
 
 
 @app.command()
-def start(ctx: typer.Context, selector: str) -> None:
+def start(ctx: typer.Context, device: str) -> None:
     """Start frida-server."""
-    inst, res = _frida(ctx, selector, action="start")
+    inst, res = _frida(ctx, device, action="start")
     emit(cfg(ctx), res) if cfg(ctx).json else ok(f"frida start → {inst.get('name')}")
 
 
 @app.command()
-def stop(ctx: typer.Context, selector: str) -> None:
+def stop(ctx: typer.Context, device: str) -> None:
     """Stop frida-server."""
-    inst, res = _frida(ctx, selector, action="stop")
+    inst, res = _frida(ctx, device, action="stop")
     emit(cfg(ctx), res) if cfg(ctx).json else ok(f"frida stop → {inst.get('name')}")
 
 
 @app.command()
-def verify(ctx: typer.Context, selector: str,
+def verify(ctx: typer.Context, device: str,
            process: str = typer.Option(None, "--process", "-p",
                                         help="Process to attach to (default: a busy one).")) -> None:
     """Prove frida works by attaching and tracing a process."""
-    _, res = _frida(ctx, selector, action="verify", process=process)
+    _, res = _frida(ctx, device, action="verify", process=process)
     emit(cfg(ctx), res) if cfg(ctx).json else _print_messages(res)
 
 
 @app.command()
-def inject(ctx: typer.Context, selector: str,
+def inject(ctx: typer.Context, device: str,
            script: str = typer.Argument(..., help="Path to a .js script, or '-' for stdin."),
            process: str = typer.Option(..., "--process", "-p",
                                         help="Target process (an app package or label)."),
@@ -99,7 +99,7 @@ def inject(ctx: typer.Context, selector: str,
                                           help="Seconds to run the script (1-30).")) -> None:
     """Run a frida script against a process, then print its output. Android only."""
     source = sys.stdin.read() if script == "-" else Path(script).read_text()
-    _, res = _frida(ctx, selector, action="inject", script=source,
+    _, res = _frida(ctx, device, action="inject", script=source,
                     process=process, timeout=timeout)
     emit(cfg(ctx), res) if cfg(ctx).json else _print_messages(res)
 
@@ -128,7 +128,7 @@ def _render_frame(frame: object) -> None:
 
 
 @app.command()
-def stream(ctx: typer.Context, selector: str,
+def stream(ctx: typer.Context, device: str,
            script: str = typer.Argument(..., help="Path to a .js script, or '-' for stdin."),
            process: str = typer.Option(..., "--process", "-p",
                                         help="Target process (an app package or label)."),
@@ -138,7 +138,7 @@ def stream(ctx: typer.Context, selector: str,
     source = sys.stdin.read() if script == "-" else Path(script).read_text()
     with client(ctx) as c:
         try:
-            inst = resolve(c, selector)
+            inst = resolve(c, device)
         except SelectorError as e:
             raise fail(str(e))
     conf = cfg(ctx)

@@ -1,8 +1,8 @@
 name: release
 
 # Every merge to main publishes a fresh release to PyPI. The version is derived
-# automatically from the run number, so no one has to bump pyproject.toml. Auth is
-# PyPI Trusted Publishing (OIDC) — there is no token stored in the repo.
+# automatically from the latest version on PyPI (patch + 1), so no one has to bump
+# pyproject.toml. Auth is PyPI Trusted Publishing (OIDC), no token stored in the repo.
 on:
   push:
     branches: [main]
@@ -36,12 +36,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Set the release version from the run number
+      - name: Compute the next version from PyPI and stamp it into pyproject
         run: |
-          # +2 clears 0.0.0 / 0.0.1 already on PyPI (and the unpublished local 0.0.2).
-          V="0.0.$(( ${{ github.run_number }} + 2 ))"
-          echo "Publishing tryorchard-cli $V"
-          sed -i -E "s/^version = \".*\"/version = \"$V\"/" pyproject.toml
+          VERSION="$(python .github/scripts/next_version.py)"
+          [ -n "$VERSION" ] || { echo "could not compute a version"; exit 1; }
+          echo "Publishing tryorchard-cli $VERSION"
+          sed -i -E "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
       - run: pip install build
       - run: python -m build
       - uses: pypa/gh-action-pypi-publish@release/v1

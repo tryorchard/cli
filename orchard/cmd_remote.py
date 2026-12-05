@@ -1,6 +1,6 @@
 """Remote (cloud) sandboxes: e2b / daytona / modal.
 
-Unlike node sandboxes (addressed by uuid via `selector.py`), remote rows are
+Unlike node sandboxes (addressed by uuid via `device.py`), remote rows are
 addressed by their numeric record id or their name; `_resolve` turns either into
 the record id the `/remote/<id>` endpoints use."""
 from __future__ import annotations
@@ -16,7 +16,7 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 from . import ptyshell, wsbridge
 from .context import cfg, client
-from .output import console, emit, fail, ok, table
+from .output import console, emit, fail, ok, table, transfer_progress
 
 remote_app = typer.Typer(no_args_is_help=True,
                          help="Remote (cloud) sandboxes: e2b / daytona / modal.")
@@ -180,8 +180,9 @@ def push(ctx: typer.Context, ref: str, local: Path,
         raise fail(f"no such file: {local}")
     pk = _resolve(ctx, ref)
     with client(ctx) as c:
-        res = c.post_files(f"/remote/{pk}/files", files=[("file", local)],
-                           data={"path": dest} if dest else None)
+        with transfer_progress(f"pushing {local.name}", local.stat().st_size) as adv:
+            res = c.post_files(f"/remote/{pk}/files", files=[("file", local)],
+                               data={"path": dest} if dest else None, progress=adv)
     if cfg(ctx).json:
         return emit(cfg(ctx), res)
     ok(f"pushed {local.name} -> {res.get('path')}")

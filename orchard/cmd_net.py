@@ -38,10 +38,10 @@ def register(app: typer.Typer) -> None:
     app.command("connect", help="Forward the device's debug transport (adb) to a local port.")(connect)
 
 
-def _resolve(ctx: typer.Context, selector: str) -> dict:
+def _resolve(ctx: typer.Context, device: str) -> dict:
     with client(ctx) as c:
         try:
-            return resolve(c, selector)
+            return resolve(c, device)
         except SelectorError as e:
             raise fail(str(e))
 
@@ -72,10 +72,10 @@ async def _bridge_and_view(cfg_: Config, uuid: str, suffix: str, run_local, **ex
 
 
 # -- adb ------------------------------------------------------------------
-def adb(ctx: typer.Context, selector: str,
+def adb(ctx: typer.Context, device: str,
         listen: str = typer.Option("127.0.0.1:5555", "--listen", help="local host:port")):
     """Expose the device's adb transport locally; then `adb connect <listen>`."""
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     host, _, port = listen.rpartition(":")
     if not port.isdigit():
         raise fail("--listen must be host:port")
@@ -98,10 +98,10 @@ def adb(ctx: typer.Context, selector: str,
 
 
 # -- idb (iOS device transport) -------------------------------------------
-def idb(ctx: typer.Context, selector: str,
+def idb(ctx: typer.Context, device: str,
         listen: str = typer.Option("127.0.0.1:22222", "--listen", help="local host:port")):
     """Expose an iOS device's SSH/debug transport locally, so ssh/scp/idb reach it."""
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     if _is_android(inst):
         raise fail(f"{inst.get('name')} is an Android device — use `orchard adb`.")
     host, _, port = listen.rpartition(":")
@@ -126,7 +126,7 @@ def idb(ctx: typer.Context, selector: str,
 
 
 # -- forward / reverse port-forward ---------------------------------------
-def forward(ctx: typer.Context, selector: str,
+def forward(ctx: typer.Context, device: str,
             spec: str = typer.Argument(..., help="forward <local>:<device>; with -r (reverse) <device>:<local>"),
             reverse: bool = typer.Option(False, "-r", "--reverse",
                                          help="reverse: expose your local port to the device (device:local)")):
@@ -137,7 +137,7 @@ def forward(ctx: typer.Context, selector: str,
     app is listening on. With -r (reverse): the device's 127.0.0.1:<device> reaches a
     service on your localhost:<local> (Android only).
     """
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     a, _, b = spec.partition(":")
     if not a.isdigit() or not b.isdigit():
         raise fail("spec must be <port>:<port>")
@@ -177,12 +177,12 @@ def forward(ctx: typer.Context, selector: str,
 
 
 # -- gdb (guest kernel) ---------------------------------------------------
-def gdb(ctx: typer.Context, selector: str,
+def gdb(ctx: typer.Context, device: str,
         listen: str = typer.Option("127.0.0.1:1234", "--listen", help="local host:port")):
     """Expose a sandbox's guest-kernel gdb stub locally; then `gdb vmlinux` and
     `target remote <listen>`. Cuttlefish debug sandboxes, Android emulators and
     iOS VMs launched with kernel debugging."""
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     if inst.get("provider") not in (_ANDROID | {"vphone"}):
         raise fail(f"kernel gdb needs a device with a guest kernel; "
                    f"{inst.get('name')} is {inst.get('provider')}.")
@@ -210,7 +210,7 @@ def gdb(ctx: typer.Context, selector: str,
 
 
 # -- tunnel ---------------------------------------------------------------
-def tunnel(ctx: typer.Context, selector: str,
+def tunnel(ctx: typer.Context, device: str,
            to: str = typer.Option(None, "--to", help="forward every guest connection to this one local proxy (e.g. 127.0.0.1:8080, a Burp). Omit for a full tunnel: the device reaches anything your machine can.")):
     """Open a reverse tunnel from the guest to your machine.
 
@@ -219,7 +219,7 @@ def tunnel(ctx: typer.Context, selector: str,
     internet. Set the device proxy to the printed target (Traffic ▸ Proxy in the
     console). With --to, every connection is forwarded to that one proxy instead.
     """
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     to_host: str | None = None
     to_port = 0
     if to:
@@ -239,7 +239,7 @@ def tunnel(ctx: typer.Context, selector: str,
 
 
 # -- proxy (direct) -------------------------------------------------------
-def proxy(ctx: typer.Context, selector: str,
+def proxy(ctx: typer.Context, device: str,
           set_to: str = typer.Option(None, "--set", help="point the device proxy at host:port (e.g. 10.0.2.2:8080)"),
           clear: bool = typer.Option(False, "--clear", help="remove the device proxy")):
     """Show, set, or clear the device's HTTP(S) proxy (direct host:port).
@@ -247,7 +247,7 @@ def proxy(ctx: typer.Context, selector: str,
     With no flags, show the current proxy state and whether a reverse tunnel is
     up. For a proxy on your own machine behind NAT, use `orchard tunnel`.
     """
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     with client(ctx) as c:
         sb = c.sandbox(inst["uuid"])
         if clear:
@@ -270,7 +270,7 @@ def proxy(ctx: typer.Context, selector: str,
 
 
 # -- cert (custom CA into the device trust store) -------------------------
-def cert(ctx: typer.Context, selector: str,
+def cert(ctx: typer.Context, device: str,
          add: str = typer.Option(None, "--add", help="install this PEM CA file (your Burp/Caido/HTTPToolkit/mitmproxy root)"),
          remove: str = typer.Option(None, "--remove", help="remove a CA by its hash")):
     """Install, list, or remove a custom CA in the device's system trust store.
@@ -279,7 +279,7 @@ def cert(ctx: typer.Context, selector: str,
     your interception proxy can MITM HTTPS. Needs a rooted device. With no flags,
     show how many CAs are trusted.
     """
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     with client(ctx) as c:
         sb = c.sandbox(inst["uuid"])
         if add:
@@ -295,7 +295,7 @@ def cert(ctx: typer.Context, selector: str,
 
 
 # -- mitm (one-shot: cert + reverse tunnel + proxy) -----------------------
-def mitm(ctx: typer.Context, selector: str,
+def mitm(ctx: typer.Context, device: str,
          to: str = typer.Option(..., "--to", help="your local proxy as host:port (e.g. 127.0.0.1:8080, a Burp/mitmproxy)"),
          cert_file: str = typer.Option(None, "--cert", help="install this PEM CA file into the device trust store first (your proxy's root CA)")):
     """One-shot HTTPS interception against a proxy on YOUR machine.
@@ -304,7 +304,7 @@ def mitm(ctx: typer.Context, selector: str,
     tunnel to --to, and points the device proxy at it automatically. Holds the tunnel
     open until Ctrl-C. Equivalent to `orchard cert --add` then `orchard tunnel --to`.
     """
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     to_host, _, to_port_s = to.rpartition(":")
     if not to_host or not to_port_s.isdigit():
         raise fail("--to must be host:port")
@@ -330,9 +330,9 @@ def _is_android(inst: dict) -> bool:
 
 
 # -- live viewers (internal; reached via `ui`) ----------------------------
-def _scrcpy_view(ctx: typer.Context, selector: str):
+def _scrcpy_view(ctx: typer.Context, device: str):
     """Bridge adb locally, then launch scrcpy against it (Android)."""
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
 
     def run_local(port: int) -> bool:
         serial = f"127.0.0.1:{port}"
@@ -342,9 +342,9 @@ def _scrcpy_view(ctx: typer.Context, selector: str):
     _amain(_bridge_and_view(cfg(ctx), inst["uuid"], "adb", run_local))
 
 
-def _vnc_view(ctx: typer.Context, selector: str):
+def _vnc_view(ctx: typer.Context, device: str):
     """Bridge the guest's VNC (RFB) locally and open a viewer (iOS VM)."""
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     if not inst.get("vnc") and inst.get("platform") != "ios":
         raise fail(f"{inst.get('name')} has no live screen. Try `orchard screenshot`.")
     password = (inst.get("vnc") or {}).get("password", "alpine")
@@ -368,28 +368,28 @@ def _webrtc_view(ctx: typer.Context, inst: dict) -> None:
                       "into the standalone player (agent/orchard_agent/webrtc_player.html).")
 
 
-def connect(ctx: typer.Context, selector: str,
+def connect(ctx: typer.Context, device: str,
             listen: str = typer.Option("127.0.0.1:5555", "--listen", help="local host:port")):
     """Forward the device's native debug transport to localhost. For Android this
     bridges adb (then `adb connect <listen>`); iOS sandboxes have no adb bridge."""
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     if inst.get("provider") not in _ANDROID:
         raise fail("iOS sandboxes have no adb bridge — use `orchard shell` or `orchard vnc`")
-    return adb(ctx, selector, listen)
+    return adb(ctx, device, listen)
 
 
-def ui(ctx: typer.Context, selector: str,
+def ui(ctx: typer.Context, device: str,
        webrtc: bool = typer.Option(False, "--webrtc",
                                    help="Force the browser/WebRTC player.")):
     """Open the device's live screen, auto-picking the viewer for the platform
     (scrcpy for Android, VNC for an iOS VM, a browser player otherwise)."""
-    inst = _resolve(ctx, selector)
+    inst = _resolve(ctx, device)
     if webrtc:
         return _webrtc_view(ctx, inst)
     if _is_android(inst):
-        return _scrcpy_view(ctx, selector)
+        return _scrcpy_view(ctx, device)
     if inst.get("vnc") or inst.get("platform") == "ios":
-        return _vnc_view(ctx, selector)
+        return _vnc_view(ctx, device)
     # anything else: one-shot screenshot.
     _save_screenshot(ctx, inst, None)
 
@@ -407,11 +407,11 @@ def _save_screenshot(ctx: typer.Context, inst: dict, output: str | None) -> None
         __import__("subprocess").run(["open", str(dest)], check=False)
 
 
-def screenshot(ctx: typer.Context, selector: str,
+def screenshot(ctx: typer.Context, device: str,
                output: str = typer.Option(None, "-o", "--output",
                                            help="Write the PNG/JPEG here (default: a temp file).")):
     """Save a one-shot screenshot of any sandbox (device or simulator)."""
-    _save_screenshot(ctx, _resolve(ctx, selector), output)
+    _save_screenshot(ctx, _resolve(ctx, device), output)
 
 
 def _amain(coro) -> int:

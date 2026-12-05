@@ -1,11 +1,15 @@
 """Terminal output: Rich tables for humans, JSON when --json is set."""
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
+from collections.abc import Callable, Iterator
 
 import typer
 from rich.console import Console
+from rich.progress import (BarColumn, DownloadColumn, Progress, TextColumn,
+                           TimeRemainingColumn, TransferSpeedColumn)
 from rich.table import Table
 
 console = Console()
@@ -33,6 +37,22 @@ def console_status(message: str):
     sees the connection is being made. A no-op-ish context when output isn't a TTY
     (piped/CI) — Rich prints a static line instead of animating."""
     return console.status(f"[cyan]{message}[/cyan]", spinner="dots")
+
+
+@contextlib.contextmanager
+def transfer_progress(description: str, total: int | None) -> Iterator[Callable[[int], None]]:
+    """Yield an `advance(n_bytes)` callback backed by a live transfer bar (percent,
+    size, speed, ETA) drawn on stderr, so a --json body on stdout stays clean. Pass
+    `total=None` for a download of unknown size (indeterminate bar). The bar is
+    transient (erased when done) and a no-op when stderr isn't a TTY (piped / CI)."""
+    if not err_console.is_terminal:
+        yield lambda _n: None
+        return
+    with Progress(TextColumn("[cyan]{task.description}"), BarColumn(),
+                  DownloadColumn(), TransferSpeedColumn(), TimeRemainingColumn(),
+                  console=err_console, transient=True) as prog:
+        task = prog.add_task(description, total=total)
+        yield lambda n: prog.advance(task, n)
 
 
 def table(title: str, columns: list[str], rows: list[list[str]]) -> None:

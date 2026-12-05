@@ -1,6 +1,6 @@
 [project]
 name = "tryorchard-cli"
-version = "0.0.1"
+version = "0.0.0"  # placeholder; the release workflow stamps the real version (see .github/scripts/next_version.py)
 description = "Orchard CLI — drive sandboxes (sandbox/snapshot/template/team/key management and live adb/scrcpy/vnc/shell/logs/files) from the terminal."
 readme = "README.md"
 license = { text = "MIT" }

@@ -1,6 +1,6 @@
 """`orchard record …` — capture, list, replay and export device action recordings.
 
-Every verb takes a sandbox selector (uuid / prefix / name / tag) and talks to the
+Every verb takes a sandbox device (uuid / prefix / name / tag) and talks to the
 `/sandboxes/<uuid>/recording(s)` REST endpoints. A recording's meta is
 `{id,kind,key,status,started,duration,actions,video,video_bytes}`.
 """
@@ -11,16 +11,16 @@ from pathlib import Path
 import typer
 
 from .context import cfg, client
-from .output import console, emit, fail, ok, table
+from .output import console, emit, fail, ok, table, transfer_progress
 from .selector import SelectorError, resolve
 
 app = typer.Typer(no_args_is_help=True,
                   help="Record, list, replay and download device action recordings.")
 
 
-def _resolve(c, selector: str) -> dict:
+def _resolve(c, device: str) -> dict:
     try:
-        return resolve(c, selector)
+        return resolve(c, device)
     except SelectorError as e:
         raise fail(str(e))
 
@@ -32,10 +32,10 @@ def _meta_table(m: dict) -> None:
 
 
 @app.command()
-def start(ctx: typer.Context, selector: str) -> None:
+def start(ctx: typer.Context, device: str) -> None:
     """Start recording actions on a device."""
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         m = c.post(f"/sandboxes/{inst['uuid']}/recording/start")
     if cfg(ctx).json:
         return emit(cfg(ctx), m)
@@ -43,10 +43,10 @@ def start(ctx: typer.Context, selector: str) -> None:
 
 
 @app.command()
-def stop(ctx: typer.Context, selector: str) -> None:
+def stop(ctx: typer.Context, device: str) -> None:
     """Stop the active recording and show its meta."""
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         m = c.post(f"/sandboxes/{inst['uuid']}/recording/stop")
     if cfg(ctx).json:
         return emit(cfg(ctx), m)
@@ -54,10 +54,10 @@ def stop(ctx: typer.Context, selector: str) -> None:
 
 
 @app.command("list")
-def list_(ctx: typer.Context, selector: str) -> None:
+def list_(ctx: typer.Context, device: str) -> None:
     """List a device's recordings."""
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         data = c.get(f"/sandboxes/{inst['uuid']}/recordings") or {}
     rows = data.get("recordings", [])
     if cfg(ctx).json:
@@ -70,10 +70,10 @@ def list_(ctx: typer.Context, selector: str) -> None:
 
 
 @app.command()
-def actions(ctx: typer.Context, selector: str, rid: str) -> None:
+def actions(ctx: typer.Context, device: str, rid: str) -> None:
     """Print a recording's action log."""
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         data = c.get(f"/sandboxes/{inst['uuid']}/recordings/{rid}/actions") or {}
     if cfg(ctx).json:
         return emit(cfg(ctx), data)
@@ -84,23 +84,25 @@ def actions(ctx: typer.Context, selector: str, rid: str) -> None:
 
 
 @app.command()
-def download(ctx: typer.Context, selector: str, rid: str,
+def download(ctx: typer.Context, device: str, rid: str,
              out: Path = typer.Option(None, "--out", "-o",
                                        help="Output file (default <rid>.mp4).")) -> None:
     """Download a recording's mp4 video."""
     dest = out or Path(f"{rid}.mp4")
     with client(ctx) as c:
-        inst = _resolve(c, selector)
-        n = c.stream_to_file(f"/sandboxes/{inst['uuid']}/recordings/{rid}/video", dest)
+        inst = _resolve(c, device)
+        with transfer_progress(f"downloading {dest.name}", None) as adv:
+            n = c.stream_to_file(f"/sandboxes/{inst['uuid']}/recordings/{rid}/video", dest,
+                                 progress=adv)
     ok(f"wrote {dest} ({n} bytes)")
 
 
 @app.command()
-def replay(ctx: typer.Context, selector: str, rid: str,
+def replay(ctx: typer.Context, device: str, rid: str,
            speed: float = typer.Option(1.0, "--speed", help="Replay speed multiplier.")) -> None:
     """Replay a recording's actions on the device."""
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         res = c.post(f"/sandboxes/{inst['uuid']}/recordings/{rid}/replay",
                      params={"speed": speed})
     if cfg(ctx).json:
@@ -109,9 +111,9 @@ def replay(ctx: typer.Context, selector: str, rid: str,
 
 
 @app.command("rm")
-def rm(ctx: typer.Context, selector: str, rid: str) -> None:
+def rm(ctx: typer.Context, device: str, rid: str) -> None:
     """Delete a recording."""
     with client(ctx) as c:
-        inst = _resolve(c, selector)
+        inst = _resolve(c, device)
         c.delete(f"/sandboxes/{inst['uuid']}/recordings/{rid}")
     ok(f"deleted {rid}")
