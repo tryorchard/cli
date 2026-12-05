@@ -1,0 +1,49 @@
+name: release
+
+# Every merge to main publishes a fresh release to PyPI. The version is derived
+# automatically from the latest version on PyPI (patch + 1), so no one has to bump
+# pyproject.toml. Auth is PyPI Trusted Publishing (OIDC), no token stored in the repo.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pytest
+      - run: python -m pytest -q
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: pypi            # must match the environment in the PyPI trusted-publisher config
+    permissions:
+      id-token: write            # mint the OIDC token PyPI verifies; no API token needed
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compute the next version from PyPI and stamp it into pyproject
+        run: |
+          VERSION="$(python .github/scripts/next_version.py)"
+          [ -n "$VERSION" ] || { echo "could not compute a version"; exit 1; }
+          echo "Publishing tryorchard-cli $VERSION"
+          sed -i -E "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
+      - run: pip install build
+      - run: python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true    # a version that somehow already exists is skipped, not an error
