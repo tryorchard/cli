@@ -174,14 +174,20 @@ async def run_tunnel(cfg: Config, uuid: str, to_host: str | None, to_port: int, 
         except Exception as e:  # a single stream failing must not kill the tunnel
             log("warn", f"stream {sid[:8]} ended: {e}")
 
+    ready = False
     async with connect(ws_url(cfg, uuid, "tunnel", reverse_port=reverse_port)) as control:
         async for raw in control:
             try:
                 msg = json.loads(raw)
             except Exception:
+                # Not our protocol: the control plane injects plain-text notices with no
+                # "t". Surface them instead of silently dropping (that hid real errors).
+                if raw and raw.strip():
+                    log("warn", raw.strip()[:300])
                 continue
             t = msg.get("t")
             if t == "ready":
+                ready = True
                 log("ok", f"tunnel up — guest proxy → {msg.get('proxy_target')}")
                 if egress:
                     log("ok", "egress mode — the device reaches anything this machine can (localhost + LAN + internet)")
@@ -199,6 +205,17 @@ async def run_tunnel(cfg: Config, uuid: str, to_host: str | None, to_port: int, 
             elif t == "close":
                 log("ok", "tunnel closed by server")
                 return 0
+            elif msg.get("text"):
+                # A control-plane notice ({source,text}) with no "t" — e.g. the agent was
+                # unreachable. Show it; an "unreachable"/error reads as a failure.
+                text = str(msg["text"])
+                log("error" if ("unreachable" in text or "error" in text.lower()) else "warn", text)
+    # The control channel closed without a "close" frame: before "ready" means the node
+    # agent refused/closed it; after means the tunnel dropped. Don't exit 0 silently.
+    if not ready:
+        log("error", "the tunnel closed before it was ready — the node agent refused or crashed on it")
+        return 1
+    log("warn", "tunnel connection closed")
     return 0
 
 
